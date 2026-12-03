@@ -64,8 +64,7 @@ STATS_PATH = DATA_DIR / "stats.json"
 LOG_PATH = DATA_DIR / "crash_flow.log"
 GOOGLE_API = "https://generativelanguage.googleapis.com"
 LIVE_PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-# The owner's top-up server: people with a Crash Flow code use it instead of their own key.
-# It speaks the same paths as Google, so only the address and the login change.
+# The Worker accepts Crash Flow Codes and relays personal Gemini keys on a separate path.
 CODE_SERVER = os.environ.get("MF_SERVER", "https://crashflow.thecrasho.com")
 SAMPLE_RATE = 16000
 UPDATE_API = "https://api.github.com/repos/ThecrashO/crash-flow/releases/latest"
@@ -176,7 +175,11 @@ def has_credentials(cfg):
 
 
 def api_base(cfg):
-    return CODE_SERVER.rstrip("/") if using_code(cfg) else GOOGLE_API
+    if using_code(cfg):
+        return CODE_SERVER.rstrip("/")
+    if CODE_SERVER:
+        return CODE_SERVER.rstrip("/") + "/mf/key"
+    return GOOGLE_API
 
 
 def api_headers(cfg):
@@ -342,7 +345,7 @@ def transcribe_interactions(cfg, wav_bytes):
     }
     resp = requests.post(
         api_base(cfg) + "/v1beta/interactions",
-        json=body, headers=api_headers(cfg), timeout=60,
+        json=body, headers=api_headers(cfg), allow_redirects=False, timeout=60,
     )
     if resp.status_code != 200:
         raise RuntimeError(f"Gemini API error {resp.status_code}: {resp.text[:300]}")
@@ -394,7 +397,7 @@ class LiveTranscriber:
         }}
         try:
             headers = [f"{k}: {v}" for k, v in api_headers(self.cfg).items()]
-            self.ws = websocket.create_connection(live_url(self.cfg), timeout=10, header=headers)
+            self.ws = websocket.create_connection(live_url(self.cfg), timeout=10, header=headers, redirect_limit=0)
             self.ws.send(json.dumps(setup))
             reply = self.ws.recv()
             if "setupComplete" not in str(reply):
@@ -478,7 +481,7 @@ def generate(cfg, model, parts, system=None, generation_config=None, timeout=60)
         body["systemInstruction"] = {"parts": [{"text": system}]}
     if generation_config:
         body["generationConfig"] = generation_config
-    resp = requests.post(url, json=body, headers=api_headers(cfg), timeout=timeout)
+    resp = requests.post(url, json=body, headers=api_headers(cfg), allow_redirects=False, timeout=timeout)
     if resp.status_code != 200:
         raise RuntimeError(f"Gemini API error {resp.status_code}: {resp.text[:300]}")
     data = resp.json()
@@ -707,6 +710,8 @@ def friendly_error(err):
         return "ဒီ Code ကို ပိတ်ထားပါတယ်"
     if "mf_code_invalid" in msg:
         return "Code မှားနေပါတယ် - Settings မှာစစ်ပါ"
+    if "mf_not_found" in msg:
+        return "Crash Flow server မှာ ဒီ API လမ်းကြောင်း မရသေးပါ"
     if "mf_" in msg:  # model not allowed, bad audio and so on
         return "ဒီ setting ကို Code နဲ့ သုံးလို့မရပါ - Log ကိုကြည့်ပါ"
     if "location is not supported" in msg:
@@ -723,8 +728,9 @@ def friendly_error(err):
 def check_api_key(api_key):
     """Returns None if the key works from here, else a Burmese explanation."""
     try:
-        resp = requests.get("https://generativelanguage.googleapis.com/v1beta/models",
-                            headers={"x-goog-api-key": api_key}, timeout=20)
+        cfg = {"api_key": api_key}
+        resp = requests.get(api_base(cfg) + "/v1beta/models",
+                            headers=api_headers(cfg), allow_redirects=False, timeout=20)
     except requests.RequestException as e:
         return friendly_error(e)
     if resp.status_code == 200:
@@ -1424,8 +1430,8 @@ class SetupWizard:
                   "② \"Create API key\" ကိုနှိပ်ပြီး key ကို Copy ကူးပါ\n"
                   "③ ဒီအောက်က အကွက်ထဲ Paste လုပ်ပြီး \"စစ်ဆေးမယ်\" နှိပ်ပါ")
         if CODE_SERVER:
-            self.para("Key မယူချင်ရင် Crash Flow Code နဲ့ သုံးပါ (VPN မလို)။ ဝယ်ထားတဲ့ Code ကို "
-                      "အောက်က အကွက်ထဲ ထည့်လို့ရပါတယ်။", foreground="#6b7280")
+            self.para("Gemini key ရှိပြီးသားဆို Crash Flow ထဲမှာ VPN မလိုဘဲ သုံးနိုင်ပါတယ်။ "
+                      "Key သို့မဟုတ် Crash Flow Code ကို အောက်မှာ ထည့်ပါ။", foreground="#6b7280")
             codes = ttk.Frame(self.body)
             codes.pack(anchor="w", pady=(4, 0))
             self.trial_btn = ttk.Button(codes, text="🎁  အခမဲ့ ၅ မိနစ် စမ်းမယ်", command=self.get_trial)

@@ -18,6 +18,8 @@ export { normalizeCode };
 
 const GOOGLE = "https://generativelanguage.googleapis.com";
 const LIVE_PATH = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+const PERSONAL_PREFIX = "/mf/key";
+const PERSONAL_GENERATE_MODELS = ["gemini-3.1-pro-preview"];
 const LIVE_MODELS = ["gemini-3.5-transcribe-live"];
 const BATCH_MODELS = ["gemini-3.5-transcribe"];
 const TEXT_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
@@ -37,6 +39,13 @@ export default {
       if (url.pathname.startsWith("/admin/api/")) return await admin(request, env, url);
       if (url.pathname === "/mf/balance") return await balance(request, env);
       if (url.pathname === "/mf/where") return await where(request, env);
+      if (url.pathname.startsWith(PERSONAL_PREFIX + "/")) {
+        try {
+          return await personalKey(request, env, ctx, url.pathname.slice(PERSONAL_PREFIX.length));
+        } catch {
+          return fail(502, "GEMINI_UPSTREAM_FAILED", "Could not reach Gemini");
+        }
+      }
       if (url.pathname === LIVE_PATH) return await live(request, env, ctx);
       if (url.pathname === "/v1beta/interactions" && request.method === "POST") return await batch(request, env);
       const m = url.pathname.match(/^\/v1beta\/models\/([\w.-]+):generateContent$/);
@@ -136,13 +145,62 @@ export function pcmRate(mime) {
 
 // ---------------------------------------------------------------- Google calls
 
-async function forward(path, body, env) {
-  const resp = await fetch(GOOGLE + path, {
+// Keep personal requests separate from the Code routes and the owner's key.
+async function personalKey(request, env, ctx, path) {
+  const key = request.headers.get("x-goog-api-key") || "";
+  if (!/^[A-Za-z0-9_-]{20,200}$/.test(key)) {
+    return fail(401, "API_KEY_INVALID", "Invalid Gemini API key");
+  }
+  if (path === LIVE_PATH) return live(request, env, ctx, key);
+  if (path === "/v1beta/models" && request.method === "GET") {
+    const response = await fetch(GOOGLE + path + "?pageSize=1", {
+      headers: { "x-goog-api-key": key },
+      redirect: "manual",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.status >= 300 && response.status < 400) {
+      return fail(502, "GEMINI_UPSTREAM_FAILED", "Unexpected redirect from Gemini");
+    }
+    if (response.ok) {
+      await response.body?.cancel();
+      return json({ ok: true });
+    }
+    const error = (await response.json().catch(() => null))?.error;
+    if (error?.details?.some?.((detail) => detail?.reason === "API_KEY_INVALID")) {
+      return fail(401, "API_KEY_INVALID", "Invalid Gemini API key");
+    }
+    const message = /location is not supported/i.test(error?.message || "")
+      ? "User location is not supported" : "Google rejected the key check";
+    return fail(response.status, "GEMINI_KEY_CHECK_FAILED", message);
+  }
+  const model = path.match(/^\/v1beta\/models\/([\w.-]+):generateContent$/)?.[1];
+  if (request.method !== "POST" || (path !== "/v1beta/interactions"
+      && !TEXT_MODELS.includes(model) && !PERSONAL_GENERATE_MODELS.includes(model))) {
+    return fail(404, "mf_not_found", "Not found");
+  }
+  const body = await boundedJson(request, Math.ceil(MAX_AUDIO_BYTES * 1.4));
+  if (!body || (path === "/v1beta/interactions" && !BATCH_MODELS.includes(body.model))) {
+    return fail(400, "mf_bad_request", "Invalid or oversized Gemini request");
+  }
+  return forward(path, body, key);
+}
+
+function googleRequest(path, key, body) {
+  return fetch(GOOGLE + path, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
+    headers: { "content-type": "application/json", "x-goog-api-key": key },
     body: JSON.stringify(body),
+    redirect: "manual",
     signal: AbortSignal.timeout(60_000),
   });
+}
+
+async function forward(path, body, key) {
+  const resp = await googleRequest(path, key, body);
+  if (resp.status >= 300 && resp.status < 400) {
+    await resp.body?.cancel();
+    return fail(502, "GEMINI_UPSTREAM_FAILED", "Unexpected redirect from Gemini");
+  }
   return new Response(resp.body, { status: resp.status, headers: { "content-type": resp.headers.get("content-type") || "application/json" } });
 }
 
@@ -150,7 +208,7 @@ async function meteredForward(path, body, env, code, ms, kind) {
   if (!(await reserve(env, code, ms))) return noMinutes();
   let used = 0;
   try {
-    const response = await forward(path, body, env);
+    const response = await forward(path, body, env.GEMINI_API_KEY);
     if (response.ok) used = ms;
     return response;
   } finally {
@@ -263,18 +321,19 @@ function queue() {
 }
 
 // Live transcription: relay the WebSocket both ways and count the audio sent.
-async function live(request, env, ctx) {
+async function live(request, env, ctx, personalKey) {
   if ((request.headers.get("upgrade") || "").toLowerCase() !== "websocket") return fail(426, "mf_websocket", "WebSocket only");
-  const { row, err } = await account(request, env);
+  const { row, err } = personalKey ? {} : await account(request, env);
   if (err) return err;
-  if (row.balance_ms <= 0) return noMinutes();
+  if (row && row.balance_ms <= 0) return noMinutes();
 
-  const limit = Math.min(MAX_SESSION_MS, row.balance_ms);
-  if (!(await reserve(env, row.code, limit))) return noMinutes();
+  const limit = row ? Math.min(MAX_SESSION_MS, row.balance_ms) : MAX_SESSION_MS;
+  if (row && !(await reserve(env, row.code, limit))) return noMinutes();
   let upstream, client, server;
   try {
     const up = await fetch(GOOGLE + LIVE_PATH, {
-      headers: { upgrade: "websocket", "x-goog-api-key": env.GEMINI_API_KEY },
+      headers: { upgrade: "websocket", "x-goog-api-key": personalKey || env.GEMINI_API_KEY },
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000),
     });
     upstream = up.webSocket;
@@ -284,7 +343,7 @@ async function live(request, env, ctx) {
     server.accept();
   } catch {
     if (upstream) { try { upstream.close(); } catch { /* not open */ } }
-    await settle(env, row.code, limit, 0, "live");
+    if (row) await settle(env, row.code, limit, 0, "live");
     return fail(502, "mf_upstream", "Google refused the connection");
   }
   let audioMs = 0, setup = false, heard = false, closed = false;
@@ -298,7 +357,7 @@ async function live(request, env, ctx) {
       try { ws.close(code, reason); } catch { try { ws.close(); } catch { /* already closed */ } }
     }
     // Charge only when Google sent words back; a failed session falls back to batch, which is charged there.
-    ctx.waitUntil(settle(env, row.code, limit, heard ? audioMs : 0, "live"));
+    if (row) ctx.waitUntil(settle(env, row.code, limit, heard ? audioMs : 0, "live"));
   };
 
   const fromApp = queue(), fromGoogle = queue();
