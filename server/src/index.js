@@ -148,7 +148,7 @@ export function pcmRate(mime) {
 // Keep personal requests separate from the Code routes and the owner's key.
 async function personalKey(request, env, ctx, path) {
   const key = request.headers.get("x-goog-api-key") || "";
-  if (!/^[A-Za-z0-9_-]{20,200}$/.test(key)) {
+  if (!/^[A-Za-z0-9_.-]{20,200}$/.test(key)) {
     return fail(401, "API_KEY_INVALID", "Invalid Gemini API key");
   }
   if (path === LIVE_PATH) return live(request, env, ctx, key);
