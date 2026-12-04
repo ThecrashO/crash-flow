@@ -5,11 +5,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $gh = (Get-Command gh -ErrorAction Stop).Source
-$endpoint = "repos/$Repo/actions/workflows/mac-hotkey-test.yml/dispatches"
-$result = & $gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' $endpoint -f "ref=$Ref"
+$result = & $gh workflow run mac-hotkey-test.yml --repo $Repo --ref $Ref
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$run = $result | ConvertFrom-Json
-if (-not $run.workflow_run_id) { throw 'GitHub did not return a workflow run ID.' }
-Write-Host $run.html_url
-& $gh run watch $run.workflow_run_id --repo $Repo --exit-status --compact
+$runUrl = ($result -join [Environment]::NewLine).Trim()
+if ($runUrl -notmatch '^https://github\.com/[^/]+/[^/]+/actions/runs/(\d+)$') {
+    throw "GitHub did not return a workflow run link. To check the status, open https://github.com/$Repo/actions/workflows/mac-hotkey-test.yml"
+}
+$runId = $Matches[1]
+Write-Host $runUrl
+& $gh run watch $runId --repo $Repo --exit-status --compact
 exit $LASTEXITCODE
