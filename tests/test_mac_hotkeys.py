@@ -15,6 +15,22 @@ if sys.platform == "darwin":
 
 @unittest.skipUnless(sys.platform == "darwin", "requires macOS")
 class MacHotkeyTest(unittest.TestCase):
+    def test_paste_posts_command_v_to_the_session(self):
+        key_down, key_up = object(), object()
+        with (
+            patch.object(Quartz, "CGPreflightPostEventAccess", return_value=True),
+            patch.object(Quartz, "CGEventCreateKeyboardEvent", side_effect=[key_down, key_up]) as create,
+            patch.object(Quartz, "CGEventSetFlags") as set_flags,
+            patch.object(Quartz, "CGEventPost") as post,
+        ):
+            mac.send_paste()
+
+        self.assertEqual([call.args for call in create.call_args_list], [(None, 0x09, True), (None, 0x09, False)])
+        self.assertEqual([call.args for call in set_flags.call_args_list],
+                         [(key_down, Quartz.kCGEventFlagMaskCommand), (key_up, Quartz.kCGEventFlagMaskCommand)])
+        self.assertEqual([call.args for call in post.call_args_list],
+                         [(Quartz.kCGSessionEventTap, key_down), (Quartz.kCGSessionEventTap, key_up)])
+
     def test_default_hotkeys_dispatch_press_and_release(self):
         events = []
         listener = mac.HotkeyListener(
@@ -54,7 +70,10 @@ class MacHotkeyTest(unittest.TestCase):
         )
         app.on_release = lambda mode: App.on_release(app, mode)
         app.check_mac_hotkey_release = lambda *args: App.check_mac_hotkey_release(app, *args)
-        with patch.object(Quartz, "CGEventSourceKeyState", side_effect=[True, False]) as key_state:
+        with (
+            patch.object(Quartz, "CGEventSourceKeyState", return_value=False) as key_state,
+            patch.object(Quartz, "CGEventSourceFlagsState", side_effect=[0x40, 0x20]),
+        ):
             app.check_mac_hotkey_release(token, "dictate", "right option")
             app.finish_recording.assert_not_called()
             callback, *args = app.root.after.call_args.args[1:]

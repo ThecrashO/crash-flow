@@ -7,6 +7,7 @@ thread, like the Windows `keyboard` hook does."""
 
 import fcntl
 import io
+import logging
 import math
 import plistlib
 import subprocess
@@ -134,6 +135,17 @@ KEY_NAMES = {
 }
 KEY_NAMES.update({f"f{n}": getattr(pkb.Key, f"f{n}") for n in range(1, 21) if hasattr(pkb.Key, f"f{n}")})
 
+# The side-specific NX_DEVICE*KEYMASK flags from Apple's IOLLEvent.h.
+MODIFIER_SIDE_FLAGS = {
+    pkb.Key.ctrl_l: 0x0001,
+    pkb.Key.shift_r: 0x0004,
+    pkb.Key.cmd_l: 0x0008,
+    pkb.Key.cmd_r: 0x0010,
+    pkb.Key.alt_l: 0x0020,
+    pkb.Key.alt_r: 0x0040,
+    pkb.Key.ctrl_r: 0x2000,
+}
+
 
 def valid_hotkey(name):
     return name.strip().lower() in KEY_NAMES
@@ -171,7 +183,13 @@ def hotkey_is_down(name):
     key = KEY_NAMES.get(name.strip().lower())
     if key is None:
         return False
-    return Quartz.CGEventSourceKeyState(Quartz.kCGEventSourceStateCombinedSessionState, key.value.vk)
+    session = Quartz.kCGEventSourceStateCombinedSessionState
+    if Quartz.CGEventSourceKeyState(session, key.value.vk):
+        return True
+    # A held modifier can be reported in the event flags even when its keycode
+    # reads as up. Check its side so Left Option won't keep Right Option held.
+    side_flag = MODIFIER_SIDE_FLAGS.get(key)
+    return bool(side_flag and Quartz.CGEventSourceFlagsState(session) & side_flag)
 
 
 class HotkeyListener:
@@ -223,9 +241,6 @@ class HotkeyListener:
 
 # ---------------------------------------------------------------- clipboard and paste
 
-_controller = pkb.Controller()
-
-
 def copy_text(text):
     board = AppKit.NSPasteboard.generalPasteboard()
     board.clearContents()
@@ -237,9 +252,16 @@ def clipboard_text():
 
 
 def send_paste():
-    with _controller.pressed(pkb.Key.cmd):
-        _controller.press("v")
-        _controller.release("v")
+    if not Quartz.CGPreflightPostEventAccess():
+        logging.getLogger("Crash Flow").warning("macOS denied automatic paste; the transcript was copied to the clipboard")
+        return
+    # Post Command-V directly so typing a literal "v" does not depend on
+    # the active input source (for example, a Burmese keyboard layout).
+    v_keycode = 0x09  # kVK_ANSI_V
+    for pressed in (True, False):
+        event = Quartz.CGEventCreateKeyboardEvent(None, v_keycode, pressed)
+        Quartz.CGEventSetFlags(event, Quartz.kCGEventFlagMaskCommand)
+        Quartz.CGEventPost(Quartz.kCGSessionEventTap, event)
 
 
 # ---------------------------------------------------------------- beeps
