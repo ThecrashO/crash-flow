@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import AppKit
+import Quartz
 import numpy as np
 import sounddevice as sd
 from PIL import Image
@@ -136,6 +137,13 @@ KEY_NAMES.update({f"f{n}": getattr(pkb.Key, f"f{n}") for n in range(1, 21) if ha
 
 def valid_hotkey(name):
     return name.strip().lower() in KEY_NAMES
+
+
+def hotkey_is_down(name):
+    key = KEY_NAMES.get(name.strip().lower())
+    if key is None:
+        return False
+    return Quartz.CGEventSourceKeyState(Quartz.kCGEventSourceStateCombinedSessionState, key.value.vk)
 
 
 class HotkeyListener:

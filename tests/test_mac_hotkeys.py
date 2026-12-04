@@ -3,11 +3,14 @@ import platform
 import queue
 import sys
 import unittest
-from unittest.mock import patch
+from threading import RLock
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 if sys.platform == "darwin":
     import Quartz
     import platform_mac as mac
+    from crash_flow import App
 
 
 @unittest.skipUnless(sys.platform == "darwin", "requires macOS")
@@ -41,6 +44,28 @@ class MacHotkeyTest(unittest.TestCase):
             listener._release(key)
         self.assertEqual(captured, ["right option", "right command", None])
         self.assertTrue(dictation.empty())
+
+    def test_missing_right_option_release_finishes_recording_once(self):
+        token = object()
+        app = SimpleNamespace(
+            lock=RLock(), mac_press_token=token, held=True, recording=True,
+            ignore_release=False, locked=False, started_at=0,
+            root=Mock(), finish_recording=Mock(),
+        )
+        app.on_release = lambda mode: App.on_release(app, mode)
+        app.check_mac_hotkey_release = lambda *args: App.check_mac_hotkey_release(app, *args)
+        with patch.object(Quartz, "CGEventSourceKeyState", side_effect=[True, False]) as key_state:
+            app.check_mac_hotkey_release(token, "dictate", "right option")
+            app.finish_recording.assert_not_called()
+            callback, *args = app.root.after.call_args.args[1:]
+            callback(*args)
+            callback(*args)
+
+        app.finish_recording.assert_called_once()
+        self.assertFalse(app.held)
+        self.assertIsNone(app.mac_press_token)
+        self.assertEqual(key_state.call_count, 2)
+        key_state.assert_called_with(Quartz.kCGEventSourceStateCombinedSessionState, 0x3D)
 
     def test_default_hotkeys_through_quartz(self):
         print(f"Runner: macOS {platform.mac_ver()[0]} {platform.machine()}", flush=True)

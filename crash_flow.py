@@ -41,7 +41,7 @@ else:
     import platform_win as plat
 
 APP_NAME = "Crash Flow"
-APP_VERSION = "1.4.6"
+APP_VERSION = "1.4.7"
 REPO_URL = "https://github.com/ThecrashO/crash-flow"
 
 
@@ -1642,6 +1642,7 @@ class App:
         self.mode = "dictate"      # or "translate"
         self.locked = False        # hands-free after a double tap
         self.held = False          # hotkey physically down (to skip auto-repeat)
+        self.mac_press_token = None
         self.ignore_release = False
         self.last_tap = None       # (mode, time) of a short tap, to detect double taps
         self.session = 0
@@ -1807,6 +1808,10 @@ class App:
             if self.held or not self.enabled:
                 return  # auto-repeat while held
             self.held = True
+            if IS_MAC:
+                token = self.mac_press_token = object()
+                key = self.cfg["hotkey" if mode == "dictate" else "translate_hotkey"]
+                self.root.after(150, self.check_mac_hotkey_release, token, mode, key)
             if self.recording:
                 if self.locked:  # tap while hands-free: stop
                     self.ignore_release = True
@@ -1836,8 +1841,19 @@ class App:
             self.beep(880, 70)
             self.set_state("recording")
 
+    def check_mac_hotkey_release(self, token, mode, key):
+        with self.lock:
+            if token is not self.mac_press_token or not self.held:
+                return
+            if plat.hotkey_is_down(key):
+                self.root.after(100, self.check_mac_hotkey_release, token, mode, key)
+                return
+            log.info("Recovered missing macOS hotkey release (%s)", mode)
+            self.on_release(mode)
+
     def on_release(self, mode):
         with self.lock:
+            self.mac_press_token = None
             self.held = False
             if self.ignore_release:
                 self.ignore_release = False
