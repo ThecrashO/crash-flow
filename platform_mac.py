@@ -152,7 +152,7 @@ class HotkeyListener:
     def bind(self, hotkeys):
         """hotkeys: [(mode, name)]."""
         self.keys = {KEY_NAMES[name.lower()]: mode for mode, name in hotkeys if name and valid_hotkey(name)}
-        if self.listener is None:
+        if has_accessibility() and (self.listener is None or not self.listener.is_alive()):
             self.listener = pkb.Listener(on_press=self._press, on_release=self._release)
             self.listener.daemon = True
             self.listener.start()
@@ -193,7 +193,11 @@ def foreground_window():
     options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
     for window in Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or ():
         if window.get(Quartz.kCGWindowLayer) == 0:
-            return (window[Quartz.kCGWindowOwnerPID], window[Quartz.kCGWindowNumber])
+            pid = window.get(Quartz.kCGWindowOwnerPID)
+            number = window.get(Quartz.kCGWindowNumber)
+            if pid is not None and number is not None:
+                return pid, number
+            return None
     return None
 
 

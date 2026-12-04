@@ -41,7 +41,7 @@ else:
     import platform_win as plat
 
 APP_NAME = "Crash Flow"
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.4.3"
 REPO_URL = "https://github.com/ThecrashO/crash-flow"
 
 
@@ -1761,7 +1761,11 @@ class App:
             if not has_credentials(self.cfg):
                 self.ui.put(("wizard",))
                 return
-            target_window = plat.foreground_window()
+            try:
+                target_window = plat.foreground_window()
+            except Exception:
+                log.warning("Could not identify the active window; automatic paste unavailable", exc_info=True)
+                target_window = None
             live = None
             if self.cfg["live"]:
                 live = LiveTranscriber(self.cfg, lambda text: self.show_live(live, text))
@@ -1973,8 +1977,14 @@ class App:
             self.tray.stop()
         self.ui.put(("quit",))
 
-    def run(self):
+    def wait_for_mac_accessibility(self):
+        if not plat.has_accessibility():
+            self.root.after(1000, self.wait_for_mac_accessibility)
+            return
         self.bind_hotkey()
+        self.set_state("idle" if self.enabled else "off")
+
+    def run(self):
         if IS_MAC:
             # Tk already runs the Cocoa event loop on the main thread; the menu-bar icon
             # joins it, shown from this (main) thread rather than pystray's setup thread.
@@ -1985,9 +1995,12 @@ class App:
             self.tray.run_detached()
         self.set_state("idle")
         if not plat.has_accessibility(prompt=True):
-            # macOS shows its own dialog; hotkeys and paste work once it's allowed.
             log.warning("Accessibility permission not granted yet")
             self.set_state("idle", "System Settings မှာ Accessibility ခွင့်ပြုပေးပါ")
+            if IS_MAC:
+                self.root.after(1000, self.wait_for_mac_accessibility)
+        else:
+            self.bind_hotkey()
         if not has_credentials(self.cfg):
             self.ui.put(("wizard",))
         else:
