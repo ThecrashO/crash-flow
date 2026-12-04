@@ -41,7 +41,7 @@ else:
     import platform_win as plat
 
 APP_NAME = "Crash Flow"
-APP_VERSION = "1.4.4"
+APP_VERSION = "1.4.5"
 REPO_URL = "https://github.com/ThecrashO/crash-flow"
 
 
@@ -1592,7 +1592,15 @@ class App:
         self.lock = threading.RLock()
         self.latest = None         # (tag, url) of a newer release
         self.ui = queue.Queue()
-        self.hotkeys = plat.HotkeyListener(self.on_press, self.on_release, self.on_other_key)
+        if IS_MAC:
+            # Keep microphone and UI work out of the macOS keyboard event tap.
+            self.hotkeys = plat.HotkeyListener(
+                lambda mode: self.ui.put(("hotkey", self.on_press, (mode,))),
+                lambda mode: self.ui.put(("hotkey", self.on_release, (mode,))),
+                lambda: self.ui.put(("hotkey", self.on_other_key, ())),
+            )
+        else:
+            self.hotkeys = plat.HotkeyListener(self.on_press, self.on_release, self.on_other_key)
         self.settings = None
         self.wizard = None
         self.words = None
@@ -1891,6 +1899,11 @@ class App:
                 msg = self.ui.get_nowait()
                 if msg[0] == "call":
                     msg[1]()
+                elif msg[0] == "hotkey":
+                    try:
+                        msg[1](*msg[2])
+                    except Exception:
+                        log.exception("Mac hotkey handler failed")
                 elif msg[0] == "indicator":
                     self.indicator.set_state(msg[1], msg[2], **msg[3])
                 elif msg[0] == "live":
