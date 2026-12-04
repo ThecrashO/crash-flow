@@ -41,7 +41,7 @@ else:
     import platform_win as plat
 
 APP_NAME = "Crash Flow"
-APP_VERSION = "1.4.7"
+APP_VERSION = "1.4.8"
 REPO_URL = "https://github.com/ThecrashO/crash-flow"
 
 
@@ -1108,6 +1108,7 @@ class SettingsWindow:
         self.capture_token = None
         self.capture_timer = None
         self.capture_button = None
+        self.stop_focused_capture = None
         self.win.bind("<Destroy>", self.on_destroy, add="+")
 
         rows = [
@@ -1182,11 +1183,13 @@ class SettingsWindow:
         self.capture_button = button
         button.focus_set()
         button.configure(text="Key ဖိပြီး လွှတ်ပါ")
-        self.app.hotkeys.capture = lambda name: self.app.ui.put(
-            ("call", lambda: self.finish_capture(token, field, name))
-        )
+        def on_capture(name):
+            self.app.ui.put(("call", lambda: self.finish_capture(token, field, name)))
+
+        self.app.hotkeys.capture = on_capture
         self.capture_timer = self.win.after(10000, self.stop_capture)
         if IS_MAC:
+            self.stop_focused_capture = plat.monitor_focused_hotkey(on_capture)
             self.app.bind_hotkey()
 
     def finish_capture(self, token, field, name):
@@ -1203,6 +1206,9 @@ class SettingsWindow:
             return
         self.capture_token = None
         self.app.hotkeys.capture = None
+        if self.stop_focused_capture is not None:
+            self.stop_focused_capture()
+            self.stop_focused_capture = None
         self.win.after_cancel(self.capture_timer)
         self.capture_timer = None
         if self.capture_button.winfo_exists():

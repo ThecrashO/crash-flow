@@ -67,6 +67,28 @@ class MacHotkeyTest(unittest.TestCase):
         self.assertEqual(key_state.call_count, 2)
         key_state.assert_called_with(Quartz.kCGEventSourceStateCombinedSessionState, 0x3D)
 
+    def test_settings_captures_right_option_without_global_listener(self):
+        captured = []
+        monitor = Mock()
+        event_api = SimpleNamespace(
+            addLocalMonitorForEventsMatchingMask_handler_=Mock(return_value=monitor),
+            removeMonitor_=Mock(),
+        )
+        appkit = SimpleNamespace(
+            NSEvent=event_api, NSEventMaskKeyUp=1, NSEventMaskFlagsChanged=2,
+            NSEventTypeFlagsChanged=2,
+        )
+        with patch.object(mac, "AppKit", appkit):
+            stop = mac.monitor_focused_hotkey(captured.append)
+            _, handler = event_api.addLocalMonitorForEventsMatchingMask_handler_.call_args.args
+            right_option = SimpleNamespace(keyCode=lambda: 0x3D, type=lambda: 2)
+            handler(right_option)
+            self.assertEqual(captured, [])
+            handler(right_option)
+            self.assertEqual(captured, ["right option"])
+            stop()
+        event_api.removeMonitor_.assert_called_once_with(monitor)
+
     def test_default_hotkeys_through_quartz(self):
         print(f"Runner: macOS {platform.mac_ver()[0]} {platform.machine()}", flush=True)
         preflight = getattr(Quartz, "CGPreflightListenEventAccess", None)

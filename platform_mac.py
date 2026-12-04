@@ -139,6 +139,34 @@ def valid_hotkey(name):
     return name.strip().lower() in KEY_NAMES
 
 
+def monitor_focused_hotkey(on_capture):
+    """Capture a key in the foreground app, even if the global event tap is unavailable."""
+    names = {}
+    for name, key in KEY_NAMES.items():
+        names.setdefault(key.value.vk, name)
+    modifiers_down = set()
+
+    def handle(event):
+        code = event.keyCode()
+        if code == pkb.Key.esc.value.vk:
+            on_capture(None)
+            return None
+        name = names.get(code)
+        if name is None:
+            return event
+        if event.type() == AppKit.NSEventTypeFlagsChanged:
+            if code not in modifiers_down:
+                modifiers_down.add(code)
+                return None
+            modifiers_down.remove(code)
+        on_capture(name)
+        return None
+
+    mask = AppKit.NSEventMaskKeyUp | AppKit.NSEventMaskFlagsChanged
+    monitor = AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(mask, handle)
+    return lambda: AppKit.NSEvent.removeMonitor_(monitor) if monitor is not None else None
+
+
 def hotkey_is_down(name):
     key = KEY_NAMES.get(name.strip().lower())
     if key is None:
