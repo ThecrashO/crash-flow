@@ -38,7 +38,7 @@ class MacHotkeyTest(unittest.TestCase):
             lambda mode: events.append(("release", mode)),
             lambda: None,
         )
-        with patch.object(mac.pkb, "Listener"):
+        with patch.object(mac, "MacKeyboardListener"):
             listener.bind([("dictate", "right option"), ("translate", "right command")])
         for key in (mac.pkb.Key.alt_r, mac.pkb.Key.cmd_r):
             listener._press(key)
@@ -52,7 +52,7 @@ class MacHotkeyTest(unittest.TestCase):
         dictation = queue.Queue()
         captured = []
         listener = mac.HotkeyListener(dictation.put, dictation.put, lambda: None)
-        with patch.object(mac.pkb, "Listener"):
+        with patch.object(mac, "MacKeyboardListener"):
             listener.bind([("dictate", "right option"), ("translate", "right command")])
         listener.capture = captured.append
         for key in (mac.pkb.Key.alt_r, mac.pkb.Key.cmd_r, mac.pkb.Key.esc):
@@ -60,6 +60,19 @@ class MacHotkeyTest(unittest.TestCase):
             listener._release(key)
         self.assertEqual(captured, ["right option", "right command", None])
         self.assertTrue(dictation.empty())
+
+    def test_keyboard_event_tap_recovers_from_timeout(self):
+        listener = mac.MacKeyboardListener()
+        listener._event_tap = object()
+        with (
+            patch.object(Quartz, "CGPreflightListenEventAccess", return_value=True),
+            patch.object(Quartz, "CGEventTapEnable") as enable,
+        ):
+            listener._handler(None, Quartz.kCGEventTapDisabledByUserInput, None, None)
+            enable.assert_not_called()
+            listener._handler(None, Quartz.kCGEventTapDisabledByTimeout, None, None)
+
+        enable.assert_called_once_with(listener._event_tap, True)
 
     def test_missing_right_option_release_finishes_recording_once(self):
         token = object()

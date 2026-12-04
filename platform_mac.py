@@ -192,6 +192,26 @@ def hotkey_is_down(name):
     return bool(side_flag and Quartz.CGEventSourceFlagsState(session) & side_flag)
 
 
+class MacKeyboardListener(pkb.Listener):
+    """Recover the keyboard event tap after a macOS callback timeout."""
+
+    def _create_event_tap(self):
+        self._event_tap = super()._create_event_tap()
+        if self._event_tap is None:
+            logging.getLogger("Crash Flow").warning("macOS keyboard event tap could not start")
+        return self._event_tap
+
+    def _handler(self, proxy, event_type, event, refcon):
+        if event_type == Quartz.kCGEventTapDisabledByTimeout:
+            if self._event_tap is not None and Quartz.CGPreflightListenEventAccess():
+                Quartz.CGEventTapEnable(self._event_tap, True)
+                logging.getLogger("Crash Flow").info("Re-enabled macOS keyboard event tap after timeout")
+            return event
+        if event_type == Quartz.kCGEventTapDisabledByUserInput:
+            return event
+        return super()._handler(proxy, event_type, event, refcon)
+
+
 class HotkeyListener:
     """Calls on_press(mode) / on_release(mode) for the configured keys, and
     on_other() when any other key goes down (so Option+letter or Command+C
@@ -207,7 +227,7 @@ class HotkeyListener:
         """hotkeys: [(mode, name)]."""
         self.keys = {KEY_NAMES[name.strip().lower()]: mode for mode, name in hotkeys if name and valid_hotkey(name)}
         if self.listener is None or not self.listener.is_alive():
-            self.listener = pkb.Listener(on_press=self._press, on_release=self._release)
+            self.listener = MacKeyboardListener(on_press=self._press, on_release=self._release)
             self.listener.daemon = True
             self.listener.start()
 
