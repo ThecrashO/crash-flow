@@ -41,7 +41,7 @@ else:
     import platform_win as plat
 
 APP_NAME = "Crash Flow"
-APP_VERSION = "1.4.5"
+APP_VERSION = "1.4.6"
 REPO_URL = "https://github.com/ThecrashO/crash-flow"
 
 
@@ -1105,6 +1105,10 @@ class SettingsWindow:
         self.keep_clip = tk.BooleanVar(value=cfg["keep_in_clipboard"])
         self.live = tk.BooleanVar(value=cfg["live"])
         self.autostart = tk.BooleanVar(value=autostart_enabled())
+        self.capture_token = None
+        self.capture_timer = None
+        self.capture_button = None
+        self.win.bind("<Destroy>", self.on_destroy, add="+")
 
         rows = [
             ("Gemini API key", ttk.Entry(frm, textvariable=self.vars["api_key"], show="•", width=44)),
@@ -1117,8 +1121,8 @@ class SettingsWindow:
             rows += [("Crash Flow Code (key အစား)", ttk.Entry(frm, textvariable=self.vars["pro_code"], width=44)),
                      ("", buy_row)]
         rows += [
-            ("Hotkey (ဖိထားပြီးပြောရန်)", ttk.Entry(frm, textvariable=self.vars["hotkey"], width=44)),
-            ("English ဘာသာပြန် hotkey", ttk.Entry(frm, textvariable=self.vars["translate_hotkey"], width=44)),
+            ("Hotkey (ဖိထားပြီးပြောရန်)", self.hotkey_row(frm, "hotkey")),
+            ("English ဘာသာပြန် hotkey", self.hotkey_row(frm, "translate_hotkey")),
             ("Speech model", ttk.Combobox(frm, textvariable=self.vars["model"], width=42,
                                           values=["gemini-3.5-transcribe", "gemini-3.6-flash", "gemini-3.1-pro-preview"])),
             ("AI စာပြင် model", ttk.Combobox(frm, textvariable=self.vars["text_model"], width=42,
@@ -1160,6 +1164,55 @@ class SettingsWindow:
         self.win.geometry(f"+{(sw - self.win.winfo_width()) // 2}+{(sh - self.win.winfo_height()) // 3}")
         self.win.focus_force()
 
+    def hotkey_row(self, parent, field):
+        row = ttk.Frame(parent)
+        ttk.Entry(row, textvariable=self.vars[field], width=25).pack(side="left", fill="x", expand=True)
+        button = ttk.Button(row, text="Key နှိပ်ရွေးမယ်")
+        button.configure(command=lambda: self.capture_hotkey(field, button))
+        button.pack(side="right", padx=(6, 0))
+        button.bind("<FocusOut>", lambda _event: self.stop_capture() if self.capture_button is button else None)
+        return row
+
+    def capture_hotkey(self, field, button):
+        if self.capture_button is button:
+            self.stop_capture()
+            return
+        self.stop_capture()
+        token = self.capture_token = object()
+        self.capture_button = button
+        button.focus_set()
+        button.configure(text="Key ဖိပြီး လွှတ်ပါ")
+        self.app.hotkeys.capture = lambda name: self.app.ui.put(
+            ("call", lambda: self.finish_capture(token, field, name))
+        )
+        self.capture_timer = self.win.after(10000, self.stop_capture)
+        if IS_MAC:
+            self.app.bind_hotkey()
+
+    def finish_capture(self, token, field, name):
+        if token is not self.capture_token:
+            return
+        if name is not None and not plat.valid_hotkey(name):
+            return
+        if name is not None:
+            self.vars[field].set(name)
+        self.stop_capture()
+
+    def stop_capture(self):
+        if self.capture_token is None:
+            return
+        self.capture_token = None
+        self.app.hotkeys.capture = None
+        self.win.after_cancel(self.capture_timer)
+        self.capture_timer = None
+        if self.capture_button.winfo_exists():
+            self.capture_button.configure(text="Key နှိပ်ရွေးမယ်")
+        self.capture_button = None
+
+    def on_destroy(self, event):
+        if event.widget is self.win:
+            self.stop_capture()
+
     def show_balance(self, code):
         self.balance.config(text="လက်ကျန် စစ်နေတယ်...")
 
@@ -1190,7 +1243,11 @@ class SettingsWindow:
             if not plat.valid_hotkey(key):
                 tk.messagebox.showerror(APP_NAME, f"Hotkey '{key}' ကို မသိပါ။", parent=self.win)
                 return
-        if cfg["hotkey"].lower() == cfg["translate_hotkey"].lower():
+        hotkey = cfg["hotkey"].lower()
+        translate_hotkey = cfg["translate_hotkey"].lower()
+        same_key = (plat.KEY_NAMES[hotkey] == plat.KEY_NAMES.get(translate_hotkey)
+                    if IS_MAC else hotkey == translate_hotkey)
+        if same_key:
             tk.messagebox.showerror(APP_NAME, "Hotkey နှစ်ခု မတူရပါ။", parent=self.win)
             return
         try:

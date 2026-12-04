@@ -147,16 +147,19 @@ class HotkeyListener:
         self.on_press, self.on_release, self.on_other = on_press, on_release, on_other
         self.keys = {}
         self.listener = None
+        self.capture = None
 
     def bind(self, hotkeys):
         """hotkeys: [(mode, name)]."""
-        self.keys = {KEY_NAMES[name.lower()]: mode for mode, name in hotkeys if name and valid_hotkey(name)}
-        if self.listener is None:
+        self.keys = {KEY_NAMES[name.strip().lower()]: mode for mode, name in hotkeys if name and valid_hotkey(name)}
+        if self.listener is None or not self.listener.is_alive():
             self.listener = pkb.Listener(on_press=self._press, on_release=self._release)
             self.listener.daemon = True
             self.listener.start()
 
     def _press(self, key):
+        if self.capture is not None:
+            return
         mode = self.keys.get(key)
         if mode:
             self.on_press(mode)
@@ -164,6 +167,15 @@ class HotkeyListener:
             self.on_other()
 
     def _release(self, key):
+        capture = self.capture
+        if capture is not None:
+            if key == pkb.Key.esc:
+                capture(None)
+            else:
+                name = next((name for name, mapped in KEY_NAMES.items() if mapped == key), None)
+                if name:
+                    capture(name)
+            return
         mode = self.keys.get(key)
         if mode:
             self.on_release(mode)

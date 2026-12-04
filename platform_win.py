@@ -193,6 +193,7 @@ class HotkeyListener:
         self.on_press, self.on_release = on_press, on_release
         self.hotkeys = {}
         self.hook = None
+        self.capture = None
 
     def bind(self, hotkeys):
         """hotkeys: [(mode, name)]."""
@@ -212,6 +213,11 @@ class HotkeyListener:
     def on_key(self, event):
         # Match by name too: "right ctrl" shares scan code 29 with left ctrl.
         name = (event.name or "").lower()
+        capture = self.capture
+        if capture is not None:
+            if event.event_type == keyboard.KEY_UP and name:
+                capture(None if name in ("esc", "escape") else name)
+            return
         match = self.hotkeys.get(name)
         if not match or event.scan_code not in match[1]:
             return

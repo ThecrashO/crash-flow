@@ -19,7 +19,7 @@ class MacHotkeyTest(unittest.TestCase):
             lambda mode: events.append(("release", mode)),
             lambda: None,
         )
-        with patch.object(mac, "has_accessibility", return_value=False):
+        with patch.object(mac.pkb, "Listener"):
             listener.bind([("dictate", "right option"), ("translate", "right command")])
         for key in (mac.pkb.Key.alt_r, mac.pkb.Key.cmd_r):
             listener._press(key)
@@ -28,6 +28,19 @@ class MacHotkeyTest(unittest.TestCase):
             ("press", "dictate"), ("release", "dictate"),
             ("press", "translate"), ("release", "translate"),
         ])
+
+    def test_capture_right_modifiers_without_triggering_dictation(self):
+        dictation = queue.Queue()
+        captured = []
+        listener = mac.HotkeyListener(dictation.put, dictation.put, lambda: None)
+        with patch.object(mac.pkb, "Listener"):
+            listener.bind([("dictate", "right option"), ("translate", "right command")])
+        listener.capture = captured.append
+        for key in (mac.pkb.Key.alt_r, mac.pkb.Key.cmd_r, mac.pkb.Key.esc):
+            listener._press(key)
+            listener._release(key)
+        self.assertEqual(captured, ["right option", "right command", None])
+        self.assertTrue(dictation.empty())
 
     def test_default_hotkeys_through_quartz(self):
         print(f"Runner: macOS {platform.mac_ver()[0]} {platform.machine()}", flush=True)
